@@ -1,0 +1,90 @@
+pipeline {
+    agent {
+        dockerfile {
+            dir 'cicd'
+            args '-u root:root'
+        }
+    }
+
+    parameters {
+        string(name: 'PACKAGE_VERSION', defaultValue: '1.0.0', description: 'The semantic version to package and release (e.g., 1.1.0 or 1.1.0-preview1)')
+    }
+
+    environment {
+        // Defines the solution to build
+        SOLUTION_FILE = 'Zeno.sln'
+        
+        // Defines where the NuGet package will be stored temporarily during the build
+        PACKAGE_OUTPUT = 'src/Zeno/bin/Release'
+    }
+
+    options {
+        disableConcurrentBuilds()
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    stages {
+        stage('Restore') {
+            steps {
+                echo 'Restoring NuGet dependencies...'
+                sh "dotnet restore ${env.SOLUTION_FILE}"
+            }
+        }
+
+        stage('Build') {
+            steps {
+                echo 'Building the solution in Release mode...'
+                sh "dotnet build ${env.SOLUTION_FILE} -c Release --no-restore"
+            }
+        }
+
+        stage('Test') {
+            steps {
+                echo 'Running unit tests...'
+                sh "dotnet test ${env.SOLUTION_FILE} -c Release --no-build"
+            }
+        }
+
+        stage('Pack') {
+            steps {
+                echo "Packing the Zeno library (Version: ${params.PACKAGE_VERSION}) into a NuGet package..."
+                // We only need to pack the main project, not the tests or samples.
+                sh "dotnet pack src/Zeno/Zeno.csproj -c Release --no-build -p:PackageVersion=${params.PACKAGE_VERSION} -o ${env.PACKAGE_OUTPUT}"
+            }
+        }
+
+        stage('Publish') {
+            // Only publish if we are on the main or master branch
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'master'
+                }
+            }
+            steps {
+                echo 'Publishing to NuGet.org...'
+                withCredentials([string(credentialsId: 'nuget-api-key', variable: 'NUGET_API_KEY')]) {
+                    sh """
+                        dotnet nuget push ${env.PACKAGE_OUTPUT}/*.nupkg \\
+                            --api-key ${NUGET_API_KEY} \\
+                            --source https://api.nuget.org/v3/index.json \\
+                            --skip-duplicate
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+        }
+        success {
+            echo 'Build, Test, and Publish Pipeline Completed Successfully!'
+        }
+        failure {
+            echo 'Pipeline failed. Please check the logs.'
+        }
+    }
+}

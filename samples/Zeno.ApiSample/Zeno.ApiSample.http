@@ -1,0 +1,6 @@
+@Zeno.ApiSample_HostAddress = http://localhost:5108
+
+GET {{Zeno.ApiSample_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
